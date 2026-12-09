@@ -40,11 +40,7 @@ public struct TransactionsView: View {
         self.store = store
     }
 
-    private var duplicateTransactionIds: Set<UUID> {
-        Set(store.duplicateCandidates.map { $0.duplicateTransaction.id })
-    }
-
-    private var filteredTransactions: [TransactionRecord] {
+    private func makeFilteredTransactions() -> [TransactionRecord] {
         let cal = AustralianDateHelper.calendar(for: store.profile.timeZoneId)
         let todayStart = cal.startOfDay(for: store.referenceDate)
         let fyBounds = AustralianDateHelper.financialYearBounds(for: store.referenceDate, timeZoneId: store.profile.timeZoneId)
@@ -110,13 +106,17 @@ public struct TransactionsView: View {
     }
 
     public var body: some View {
-        ScrollView {
+        let filteredTransactions = makeFilteredTransactions()
+        let duplicateCandidates = store.duplicateCandidates
+        let duplicateTransactionIds = Set(duplicateCandidates.map { $0.duplicateTransaction.id })
+
+        return ScrollView {
             VStack(alignment: .leading, spacing: DaylightTheme.Spacing.md) {
                 transactionSearchBar
-                filterControlsCard
+                filterControlsCard(filteredTransactions: filteredTransactions)
 
-                if !store.duplicateCandidates.isEmpty {
-                    duplicateCandidatesSection
+                if !duplicateCandidates.isEmpty {
+                    duplicateCandidatesSection(duplicateCandidates)
                 }
 
                 if let undoDesc = store.lastUndoDescription {
@@ -143,13 +143,17 @@ public struct TransactionsView: View {
                     bulkActionBanner
                 }
 
-                transactionsListCard
+                transactionsListCard(
+                    filteredTransactions: filteredTransactions,
+                    duplicateTransactionIds: duplicateTransactionIds
+                )
             }
             .padding(DaylightTheme.Spacing.md)
             .padding(.bottom, DaylightTheme.Spacing.bottomNavInset)
             .frame(maxWidth: 1180)
             .frame(maxWidth: .infinity)
         }
+        .accessibilityIdentifier("transactions.scrollView")
         .background(DaylightAtmosphericBackground())
         .reportsDaylightScrollPosition()
         .navigationTitle("Transactions")
@@ -238,7 +242,7 @@ public struct TransactionsView: View {
 
     // MARK: - Filter Controls Card
 
-    private var filterControlsCard: some View {
+    private func filterControlsCard(filteredTransactions: [TransactionRecord]) -> some View {
         DaylightCard(padding: DaylightTheme.Spacing.md) {
             VStack(alignment: .leading, spacing: 10) {
                 if let drilldown = store.transactionCategoryDrilldown {
@@ -464,7 +468,10 @@ public struct TransactionsView: View {
 
     // MARK: - Transactions List Card
 
-    private var transactionsListCard: some View {
+    private func transactionsListCard(
+        filteredTransactions: [TransactionRecord],
+        duplicateTransactionIds: Set<UUID>
+    ) -> some View {
         DaylightCard(padding: 0) {
             if filteredTransactions.isEmpty {
                 DaylightEmptyState(
@@ -481,6 +488,7 @@ public struct TransactionsView: View {
                     HStack(alignment: .firstTextBaseline) {
                         Text("Transactions")
                             .font(DaylightTypography.cardTitle)
+                            .accessibilityIdentifier("transactions.card.title")
 
                         Spacer()
 
@@ -583,12 +591,12 @@ public struct TransactionsView: View {
         }
     }
 
-    private var duplicateCandidatesSection: some View {
+    private func duplicateCandidatesSection(_ duplicateCandidates: [DuplicateCandidateGroup]) -> some View {
         VStack(alignment: .leading, spacing: DaylightTheme.Spacing.sm) {
             HStack(spacing: DaylightTheme.Spacing.xs) {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(DaylightTheme.warning)
-                Text("Potential Duplicate Transactions (\(store.duplicateCandidates.count))")
+                Text("Potential Duplicate Transactions (\(duplicateCandidates.count))")
                     .font(DaylightTypography.sectionTitle)
                     .foregroundStyle(DaylightTheme.primaryText(for: colorScheme))
                 Spacer()
@@ -598,7 +606,7 @@ public struct TransactionsView: View {
                 .font(DaylightTypography.caption)
                 .foregroundStyle(DaylightTheme.textSecondary(for: colorScheme))
 
-            ForEach(store.duplicateCandidates) { group in
+            ForEach(duplicateCandidates) { group in
                 DuplicateCandidateCard(
                     group: group,
                     store: store,

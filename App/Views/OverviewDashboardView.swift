@@ -46,6 +46,13 @@ public struct OverviewDashboardView: View {
     }
 
     public var body: some View {
+        let transactions = store.transactions
+        let unclassifiedTransactionCount = transactions.reduce(into: 0) { count, transaction in
+            if transaction.category == .cashAndUnclassified || transaction.classificationConfidence < 0.70 {
+                count += 1
+            }
+        }
+
         VStack(spacing: 0) {
             dashboardTopBar
 
@@ -58,21 +65,23 @@ public struct OverviewDashboardView: View {
                         if let bannerMsg = store.statusBannerMessage {
                             statusNotificationBanner(bannerMsg)
                         }
-                        if !store.unclassifiedTransactions.isEmpty {
-                            unclassifiedReviewBanner
+                        if unclassifiedTransactionCount > 0 {
+                            unclassifiedReviewBanner(transactionCount: unclassifiedTransactionCount)
                         }
-                        if store.transactions.isEmpty {
+                        if transactions.isEmpty {
                             newUserGettingStartedCard
                         }
 
                         // 1. Safe-to-Spend — the primary visual focus
                         heroSafeToSpendCard
+                            .accessibilityIdentifier("home.card.safeToSpend")
 
                 if horizontalSizeClass == .regular {
                     HStack(alignment: .top, spacing: DaylightTheme.Spacing.lg) {
                         VStack(spacing: DaylightTheme.Spacing.lg) {
                             // 2. Spending and budget progress — concise supporting summaries
                             currentBudgetSummaryCard
+                                .accessibilityIdentifier("home.card.budgetSummary")
                             // 3. Upcoming bills and fixed commitments — only items requiring attention
                             upcomingBillsCard
                             // 5. Savings progress — a compact summary
@@ -82,7 +91,7 @@ public struct OverviewDashboardView: View {
 
                         VStack(spacing: DaylightTheme.Spacing.lg) {
                             // 4. Recent transactions — a short preview with an option to view all
-                            recentTransactionsCard
+                            recentTransactionsCard(transactions: transactions)
                             // Secondary info: Account balances (progressive disclosure)
                             accountBalancesCollapsibleSection
                                 .id("bank_balances_card")
@@ -98,7 +107,7 @@ public struct OverviewDashboardView: View {
                     // 3. Upcoming bills and fixed commitments — only items requiring attention
                     upcomingBillsCard
                     // 4. Recent transactions — a short preview with an option to view all
-                    recentTransactionsCard
+                    recentTransactionsCard(transactions: transactions)
                     // 5. Savings progress — a compact summary
                     savingsSnapshotCard
                     // Secondary info: Account balances (progressive disclosure)
@@ -119,6 +128,7 @@ public struct OverviewDashboardView: View {
                     store.refreshWorkspaceCategories()
                     store.recalculateDerivedState()
                 }
+                .accessibilityIdentifier("home.scrollView")
                 .reportsDaylightScrollPosition()
                 .onAppear {
                     if ProcessInfo.processInfo.arguments.contains("-scrollToBalances") {
@@ -404,14 +414,14 @@ public struct OverviewDashboardView: View {
 
     // MARK: - Unclassified / Uncertain Transactions Review Banner
 
-    private var unclassifiedReviewBanner: some View {
+    private func unclassifiedReviewBanner(transactionCount: Int) -> some View {
         DaylightCard(padding: DaylightTheme.Spacing.sm) {
             HStack(spacing: DaylightTheme.Spacing.sm) {
                 Image(systemName: "questionmark.folder.fill")
                     .font(.title3)
                     .foregroundStyle(DaylightTheme.warning)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("\(store.unclassifiedTransactions.count) Transaction\(store.unclassifiedTransactions.count == 1 ? "" : "s") Need Classification Review")
+                    Text("\(transactionCount) Transaction\(transactionCount == 1 ? "" : "s") Need Classification Review")
                         .font(DaylightTypography.subheadlineMedium)
                     Text("Ambiguous merchant descriptions are never guessed automatically. Review and assign a category or merchant rule.")
                         .font(DaylightTypography.caption)
@@ -605,7 +615,7 @@ public struct OverviewDashboardView: View {
 
     // MARK: - Recent Transactions Card
 
-    private var recentTransactionsCard: some View {
+    private func recentTransactionsCard(transactions: [TransactionRecord]) -> some View {
         DaylightCard {
             VStack(alignment: .leading, spacing: DaylightTheme.Spacing.sm) {
                 DaylightSectionHeader(
@@ -615,7 +625,7 @@ public struct OverviewDashboardView: View {
                     store.selectedSection = .transactions
                 }
 
-                if store.transactions.isEmpty {
+                if transactions.isEmpty {
                     DaylightEmptyState(
                         icon: "list.bullet.rectangle.portrait",
                         title: "Your money activity will appear here",
@@ -625,7 +635,7 @@ public struct OverviewDashboardView: View {
                         showingQuickAddTransaction = true
                     }
                 } else {
-                    ForEach(store.transactions.prefix(3)) { tx in
+                    ForEach(transactions.prefix(3)) { tx in
                         DaylightTransactionRow(
                             transaction: tx,
                             timeZoneId: store.profile.timeZoneId,

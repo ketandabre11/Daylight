@@ -880,6 +880,124 @@ public final class SQLitePersistenceDatabase {
         }
     }
 
+    public func updateThemePreference(
+        profile: UserProfile,
+        auditEvent: AuditEvent,
+        fallbackSnapshot: TenantWorkspaceSnapshot
+    ) throws {
+        guard profile.tenantId == fallbackSnapshot.tenantId,
+              auditEvent.tenantId == profile.tenantId,
+              fallbackSnapshot.profile.id == profile.id else {
+            throw DatabaseError.unauthorizedWorkspaceAccess(
+                requestedTenant: profile.tenantId,
+                authorizedTenant: fallbackSnapshot.tenantId
+            )
+        }
+
+        let profileData = try encoder.encode(profile)
+        let auditData = try encoder.encode(auditEvent)
+        let notificationPreferencesData = try encoder.encode(fallbackSnapshot.notificationPreferences)
+        let activeVersion = try queryUserVersion()
+        let updatedAt = Int64(profile.updatedAt.timeIntervalSince1970)
+        var workspaceWasUpdated = false
+
+        try executeInTransaction {
+            try self.executeParameterized(
+                sql: "UPDATE tenant_workspaces SET updated_at = ?, profile_json = ? WHERE tenant_id = ?;",
+                bind: { stmt in
+                    sqlite3_bind_int64(stmt, 1, updatedAt)
+                    self.bindBlob(stmt, index: 2, data: profileData)
+                    self.bindText(stmt, index: 3, value: profile.tenantId)
+                }
+            )
+
+            guard let db = self.db else {
+                throw DatabaseError.openFailed("Database handle closed")
+            }
+            workspaceWasUpdated = sqlite3_changes(db) > 0
+            guard workspaceWasUpdated else { return }
+
+            if activeVersion >= 3 {
+                try self.executeParameterized(
+                    sql: """
+                    INSERT OR REPLACE INTO user_profiles
+                    (user_id, tenant_id, display_name, normalized_email, account_status, created_at, updated_at, payload_json)
+                    VALUES (?, ?, ?, ?, 'active', ?, ?, ?);
+                    """,
+                    bind: { stmt in
+                        self.bindText(stmt, index: 1, value: profile.id.uuidString)
+                        self.bindText(stmt, index: 2, value: profile.tenantId)
+                        self.bindText(stmt, index: 3, value: profile.preferredName)
+                        self.bindText(stmt, index: 4, value: "\(profile.tenantId)@local.daylight.au")
+                        sqlite3_bind_int64(stmt, 5, Int64(profile.createdAt.timeIntervalSince1970))
+                        sqlite3_bind_int64(stmt, 6, updatedAt)
+                        self.bindBlob(stmt, index: 7, data: profileData)
+                    }
+                )
+                try self.executeParameterized(
+                    sql: """
+                    INSERT OR REPLACE INTO user_preferences
+                    (tenant_id, currency_code, locale_identifier, time_zone_id, week_start_day, theme_preference, budgeting_method, quiet_hours_start, quiet_hours_end, hide_exact_amounts, updated_at, payload_json)
+                    VALUES (?, 'AUD', 'en_AU', ?, 2, ?, ?, 22, 7, ?, ?, ?);
+                    """,
+                    bind: { stmt in
+                        self.bindText(stmt, index: 1, value: profile.tenantId)
+                        self.bindText(stmt, index: 2, value: profile.timeZoneId)
+                        self.bindText(stmt, index: 3, value: profile.themePreference.rawValue)
+                        self.bindText(stmt, index: 4, value: profile.preferredBudgetingMethod.rawValue)
+                        sqlite3_bind_int(stmt, 5, fallbackSnapshot.notificationPreferences.hideExactAmountsInPreviews ? 1 : 0)
+                        sqlite3_bind_int64(stmt, 6, updatedAt)
+                        self.bindBlob(stmt, index: 7, data: notificationPreferencesData)
+                    }
+                )
+                try self.executeParameterized(
+                    sql: """
+                    INSERT OR REPLACE INTO workspace_memberships
+                    (id, tenant_id, user_id, role, created_at)
+                    VALUES (?, ?, ?, 'owner', ?);
+                    """,
+                    bind: { stmt in
+                        self.bindText(stmt, index: 1, value: "membership:\(profile.tenantId):\(profile.id.uuidString)")
+                        self.bindText(stmt, index: 2, value: profile.tenantId)
+                        self.bindText(stmt, index: 3, value: profile.id.uuidString)
+                        sqlite3_bind_int64(stmt, 4, Int64(profile.createdAt.timeIntervalSince1970))
+                    }
+                )
+            }
+
+            try self.executeParameterized(
+                sql: "INSERT INTO audit_events (id, tenant_id, created_at, action, payload_json) VALUES (?, ?, ?, ?, ?);",
+                bind: { stmt in
+                    self.bindText(stmt, index: 1, value: auditEvent.id.uuidString)
+                    self.bindText(stmt, index: 2, value: auditEvent.tenantId)
+                    sqlite3_bind_int64(stmt, 3, Int64(auditEvent.createdAt.timeIntervalSince1970))
+                    self.bindText(stmt, index: 4, value: auditEvent.action)
+                    self.bindBlob(stmt, index: 5, data: auditData)
+                }
+            )
+            try self.executeParameterized(
+                sql: """
+                DELETE FROM audit_events
+                WHERE tenant_id = ?
+                  AND id NOT IN (
+                    SELECT id FROM audit_events
+                    WHERE tenant_id = ?
+                    ORDER BY created_at DESC
+                    LIMIT 250
+                  );
+                """,
+                bind: { stmt in
+                    self.bindText(stmt, index: 1, value: profile.tenantId)
+                    self.bindText(stmt, index: 2, value: profile.tenantId)
+                }
+            )
+        }
+
+        if !workspaceWasUpdated {
+            try saveTenantSnapshot(fallbackSnapshot)
+        }
+    }
+
     public func loadTenantSnapshot(tenantId: String) throws -> TenantWorkspaceSnapshot? {
         guard let db else { return nil }
         var stmt: OpaquePointer?

@@ -88,6 +88,7 @@ public struct DaylightBalanceCard: View {
                             .foregroundStyle(DaylightTheme.textSecondary)
                             .textCase(.uppercase)
                             .tracking(0.8)
+                            .accessibilityIdentifier("home.card.safeToSpend.title")
                     }
 
                     Spacer()

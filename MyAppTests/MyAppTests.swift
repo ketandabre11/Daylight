@@ -2343,6 +2343,39 @@ struct DaylightMoneyAustralianTests {
 
     // MARK: - 31. Profile Picture Lifecycle, Preset Avatars & Persistence
 
+    @Test("Appearance updates persist without recalculating financial summaries and ignore unchanged preferences")
+    func testThemePreferencePersistenceAvoidsFinancialRecalculation() throws {
+        let store = DaylightStore(referenceDate: Date(), startInDemoMode: true, persistToDisk: false)
+        let database = try #require(store.sqliteDatabase)
+        let initialWorkspace = store.activeWorkspace
+        try database.saveTenantSnapshot(initialWorkspace)
+
+        let initialSummary = store.allowanceSummary
+        let initialBudgetProgress = store.categoryBudgetProgress
+        let initialLedgerRecords = initialWorkspace.dailyAllowanceRecords
+        let initialAuditCount = initialWorkspace.auditEvents.count
+
+        try store.updateThemePreference(.dark)
+
+        #expect(store.profile.themePreference == .dark)
+        #expect(store.allowanceSummary == initialSummary)
+        #expect(store.categoryBudgetProgress == initialBudgetProgress)
+        #expect(store.activeWorkspace.dailyAllowanceRecords == initialLedgerRecords)
+
+        let persistedWorkspace = try #require(
+            try database.loadTenantSnapshot(tenantId: store.activeTenantId)
+        )
+        #expect(persistedWorkspace.profile.themePreference == .dark)
+        #expect(persistedWorkspace.auditEvents.count == initialAuditCount + 1)
+        #expect(persistedWorkspace.auditEvents.first?.summary == "Updated appearance preference to Dark.")
+
+        let profileUpdatedAt = store.profile.updatedAt
+        let auditCountAfterChange = store.activeWorkspace.auditEvents.count
+        try store.updateThemePreference(.dark)
+        #expect(store.profile.updatedAt == profileUpdatedAt)
+        #expect(store.activeWorkspace.auditEvents.count == auditCountAfterChange)
+    }
+
     @Test("Profile picture can be configured at sign up, changed, and removed with preset support")
     @MainActor
     func testProfilePictureLifecycleAndPresets() async throws {

@@ -846,9 +846,13 @@ public struct SettingsPrivacyView: View {
                     Menu {
                         ForEach(AppThemePreference.allCases) { pref in
                             Button {
-                                var profile = store.profile
-                                profile.themePreference = pref
-                                try? store.updateProfile(profile)
+                                guard pref != currentPreference else { return }
+                                do {
+                                    try store.updateThemePreference(pref)
+                                    saveErrorMessage = nil
+                                } catch {
+                                    saveErrorMessage = "Unable to save appearance: \(error.localizedDescription)"
+                                }
                             } label: {
                                 if pref == currentPreference {
                                     Label(pref.displayName, systemImage: "checkmark")
@@ -862,6 +866,7 @@ public struct SettingsPrivacyView: View {
                     }
                     .accessibilityLabel("Appearance")
                     .accessibilityValue(currentPreference.displayName)
+                    .accessibilityIdentifier("settings.appearance")
                 }
 
                 Divider()

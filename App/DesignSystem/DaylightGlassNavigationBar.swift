@@ -200,6 +200,7 @@ public struct DaylightGlassNavigationBar: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)
+        .accessibilityIdentifier(section == .overview ? "navigation.home" : section == .transactions ? "navigation.transactions" : "navigation.\(title.lowercased())")
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 

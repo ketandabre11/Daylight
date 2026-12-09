@@ -172,6 +172,11 @@ public final class DaylightStore {
     public let sqliteDatabase: SQLitePersistenceDatabase?
     public let authService: any DaylightAuthenticationServiceProtocol
     private var notificationSyncTask: Task<Void, Never>?
+    private var fallbackSnapshotRevision: UInt64 = 0
+    private let fallbackSnapshotWriteQueue = DispatchQueue(
+        label: "DaylightStore.fallbackSnapshotWrites",
+        qos: .utility
+    )
 
     /// Authentication state & navigation route
     public var authState: AuthenticationState = .signedOut
@@ -1127,6 +1132,42 @@ public final class DaylightStore {
             entityId: copy.id.uuidString,
             summary: "Updated preferences (Method: \(copy.preferredBudgetingMethod.displayName), Timezone: \(copy.timeZoneId))."
         )
+    }
+
+    public func updateThemePreference(_ preference: AppThemePreference) throws {
+        guard profile.themePreference != preference else { return }
+
+        var workspace = activeWorkspace
+        workspace.profile.themePreference = preference
+        workspace.profile.updatedAt = Date()
+
+        let auditEvent = AuditEvent(
+            id: UUID(),
+            tenantId: activeTenantId,
+            action: "PROFILE_UPDATED",
+            entityType: "UserProfile",
+            entityId: workspace.profile.id.uuidString,
+            summary: "Updated appearance preference to \(preference.displayName).",
+            createdAt: Date()
+        )
+        workspace.auditEvents.insert(auditEvent, at: 0)
+        if workspace.auditEvents.count > 250 {
+            workspace.auditEvents = Array(workspace.auditEvents.prefix(250))
+        }
+
+        try sqliteDatabase?.updateThemePreference(
+            profile: workspace.profile,
+            auditEvent: auditEvent,
+            fallbackSnapshot: workspace
+        )
+
+        if isDemoMode {
+            demoWorkspace = workspace
+        } else {
+            personalWorkspace = workspace
+        }
+        persistenceErrorMessage = nil
+        enqueueFallbackProfileWrite(workspace.profile, auditEvent: auditEvent)
     }
 
     /// Switches the profile pay frequency while preserving the user's annual income and savings.
@@ -2313,21 +2354,88 @@ public final class DaylightStore {
             return
         }
         guard persistToDisk else { return }
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
         guard let url = Self.storageURL(for: activeTenantId) else {
             persistenceErrorMessage = "Your change could not be saved because local storage is unavailable."
             statusBannerMessage = persistenceErrorMessage
             return
         }
+        fallbackSnapshotRevision &+= 1
         do {
-            let data = try encoder.encode(activeWorkspace)
-            try data.write(to: url, options: .atomic)
+            let workspace = activeWorkspace
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            let data = try encoder.encode(workspace)
+            try fallbackSnapshotWriteQueue.sync {
+                try data.write(to: url, options: .atomic)
+            }
             persistenceErrorMessage = nil
         } catch {
-            persistenceErrorMessage = "Your change could not be saved: \(error.localizedDescription)"
-            statusBannerMessage = persistenceErrorMessage
+            reportFallbackSnapshotWriteFailure(error.localizedDescription)
         }
+    }
+
+    private func enqueueFallbackProfileWrite(_ profile: UserProfile, auditEvent: AuditEvent) {
+        guard persistToDisk else { return }
+        guard let url = Self.storageURL(for: profile.tenantId) else {
+            reportFallbackSnapshotWriteFailure("Your change could not be saved because local storage is unavailable.")
+            return
+        }
+        let profileData: Data
+        let auditEventData: Data
+        do {
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            profileData = try encoder.encode(profile)
+            auditEventData = try encoder.encode(auditEvent)
+        } catch {
+            reportFallbackSnapshotWriteFailure("Your appearance preference could not be saved: \(error.localizedDescription)")
+            return
+        }
+
+        fallbackSnapshotRevision &+= 1
+        let revision = fallbackSnapshotRevision
+
+        fallbackSnapshotWriteQueue.async { [weak self, profileData, auditEventData, url, revision] in
+            do {
+                try Self.updateFallbackSnapshot(
+                    profileData: profileData,
+                    auditEventData: auditEventData,
+                    at: url
+                )
+            } catch {
+                let message = "Your change could not be saved: \(error.localizedDescription)"
+                Task { @MainActor [weak self] in
+                    guard let self, self.fallbackSnapshotRevision == revision else { return }
+                    self.reportFallbackSnapshotWriteFailure(message)
+                }
+            }
+        }
+    }
+
+    nonisolated private static func updateFallbackSnapshot(
+        profileData: Data,
+        auditEventData: Data,
+        at url: URL
+    ) throws {
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+
+        let snapshotData = try Data(contentsOf: url)
+        guard var snapshot = try JSONSerialization.jsonObject(with: snapshotData) as? [String: Any],
+              let profile = try JSONSerialization.jsonObject(with: profileData) as? [String: Any],
+              let auditEvent = try JSONSerialization.jsonObject(with: auditEventData) as? [String: Any] else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        snapshot["profile"] = profile
+        var auditEvents = snapshot["auditEvents"] as? [[String: Any]] ?? []
+        auditEvents.insert(auditEvent, at: 0)
+        snapshot["auditEvents"] = Array(auditEvents.prefix(250))
+        let updatedSnapshotData = try JSONSerialization.data(withJSONObject: snapshot)
+        try updatedSnapshotData.write(to: url, options: .atomic)
+    }
+
+    private func reportFallbackSnapshotWriteFailure(_ message: String) {
+        persistenceErrorMessage = message
+        statusBannerMessage = message
     }
 
     private static func loadWorkspaceFromDisk(tenantId: String) -> TenantWorkspaceSnapshot? {
