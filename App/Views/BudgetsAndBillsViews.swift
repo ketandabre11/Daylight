@@ -1285,7 +1285,7 @@ public struct SavingsGoalsView: View {
                         editGoalTargetDate = goal.targetDate ?? store.referenceDate
                         selectedGoalForEdit = goal
                     } label: {
-                        Label("Edit Goal", systemImage: "pencil")
+                        Label("Goal", systemImage: "pencil")
                             .font(DaylightTypography.captionMedium)
                     }
                     .buttonStyle(.bordered)
@@ -1295,7 +1295,7 @@ public struct SavingsGoalsView: View {
                         contributionLinkedTransactionId = nil
                         selectedGoalForContribution = goal
                     } label: {
-                        Label("Add Amount", systemImage: "plus.circle.fill")
+                        Label("Amount", systemImage: "plus.circle.fill")
                             .font(DaylightTypography.captionMedium)
                     }
                     .buttonStyle(.borderedProminent)

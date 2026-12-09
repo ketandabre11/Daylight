@@ -48,8 +48,9 @@ public struct OverviewDashboardView: View {
         VStack(spacing: 0) {
             dashboardTopBar
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: DaylightTheme.Spacing.lg) {
+            ScrollViewReader { scrollProxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: DaylightTheme.Spacing.lg) {
                         if store.isDemoMode {
                             demoModeBanner
                         }
@@ -83,6 +84,7 @@ public struct OverviewDashboardView: View {
                             recentTransactionsCard
                             // Secondary info: Account balances (progressive disclosure)
                             accountBalancesCollapsibleSection
+                                .id("bank_balances_card")
                             if !store.activeInsights.isEmpty {
                                 featuredInsightCard
                             }
@@ -100,22 +102,33 @@ public struct OverviewDashboardView: View {
                     savingsSnapshotCard
                     // Secondary info: Account balances (progressive disclosure)
                     accountBalancesCollapsibleSection
+                        .id("bank_balances_card")
                     if !store.activeInsights.isEmpty {
                         featuredInsightCard
                     }
                 }
 
-                    regulatoryFooter
+                        regulatoryFooter
+                    }
+                    .padding(DaylightTheme.Spacing.md)
+                    .frame(maxWidth: 1180)
+                    .frame(maxWidth: .infinity)
                 }
-                .padding(DaylightTheme.Spacing.md)
-                .frame(maxWidth: 1180)
-                .frame(maxWidth: .infinity)
+                .refreshable {
+                    store.refreshWorkspaceCategories()
+                    store.recalculateDerivedState()
+                }
+                .reportsDaylightScrollPosition()
+                .onAppear {
+                    if ProcessInfo.processInfo.arguments.contains("-scrollToBalances") {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                            withAnimation(.none) {
+                                scrollProxy.scrollTo("bank_balances_card", anchor: .center)
+                            }
+                        }
+                    }
+                }
             }
-            .refreshable {
-                store.refreshWorkspaceCategories()
-                store.recalculateDerivedState()
-            }
-            .reportsDaylightScrollPosition()
         }
         .background(DaylightAtmosphericBackground())
         .toolbar(.hidden, for: .navigationBar)
@@ -128,6 +141,9 @@ public struct OverviewDashboardView: View {
         .onAppear {
             isNavigationBarCompact = false
             greetingCoordinator.handleAppForeground()
+            if ProcessInfo.processInfo.arguments.contains("-expandBalances") {
+                showingAccountBalances = true
+            }
         }
         .onDisappear {
             greetingCoordinator.handleAppBackground()
@@ -284,7 +300,10 @@ public struct OverviewDashboardView: View {
                 safeToSpendCents: summary.todaysRemainingAllowanceCents,
                 availableBalanceCents: summary.everydayAvailableBankBalanceCents,
                 spentTodayCents: summary.flexibleSpentTodayCents,
-                nextPayDate: store.profile.nextPayDate,
+                nextPayDate: FinancialCalculationEngine.nextScheduledPayDate(
+                    referenceDate: store.referenceDate,
+                    profile: store.profile
+                ),
                 daysUntilNextPay: FinancialCalculationEngine.daysUntilNextPayDate(
                     referenceDate: store.referenceDate,
                     profile: store.profile
@@ -363,111 +382,15 @@ public struct OverviewDashboardView: View {
     // MARK: - Bank Balances (Progressive Disclosure)
 
     private var accountBalancesCollapsibleSection: some View {
-        DaylightCard(padding: DaylightTheme.Spacing.md) {
-            DisclosureGroup(isExpanded: $showingAccountBalances) {
-                VStack(alignment: .leading, spacing: 12) {
-                    Divider()
-                        .padding(.vertical, 4)
-
-                    LazyVGrid(
-                        columns: [
-                            GridItem(.adaptive(minimum: 180), spacing: 10)
-                        ],
-                        spacing: 10
-                    ) {
-                        balanceStatTile(
-                            title: "Everyday Account",
-                            amountCents: summary.everydayAvailableBankBalanceCents,
-                            caption: "Available in primary bank account",
-                            icon: "building.columns.fill",
-                            tint: DaylightTheme.accent
-                        )
-                        balanceStatTile(
-                            title: "Cash After Unpaid Bills",
-                            amountCents: summary.availableCashAfterCommitmentsCents,
-                            caption: "Everyday balance less \(AustralianMoneyFormatter.format(cents: summary.unpaidFixedCommitmentsRemainingCents)) unpaid commitments",
-                            icon: "checkmark.shield.fill",
-                            tint: DaylightTheme.positive
-                        )
-                        balanceStatTile(
-                            title: "Total Liquid Cash",
-                            amountCents: store.accounts
-                                .filter { $0.connectionStatus != .disconnected && $0.accountType.isAssetAccount }
-                                .reduce(MoneyCents(0)) { $0 + $1.availableBalanceCents },
-                            caption: "Across all linked asset accounts",
-                            icon: "banknote.fill",
-                            tint: .teal
-                        )
-                        balanceStatTile(
-                            title: "Credit & Debt",
-                            amountCents: -summary.totalCreditCardAndDebtBalanceCents,
-                            caption: "Total liability balance",
-                            icon: "creditcard.fill",
-                            tint: .orange
-                        )
-                    }
-
-                    Button {
-                        store.selectedSection = .accounts
-                    } label: {
-                        HStack {
-                            Text("Manage Linked Accounts")
-                                .font(.caption.weight(.semibold))
-                            Spacer()
-                            Image(systemName: "arrow.right")
-                                .font(.caption2.weight(.bold))
-                        }
-                        .foregroundStyle(DaylightTheme.forestGreen)
-                        .padding(.top, 4)
-                    }
-                }
-            } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: "building.columns")
-                        .foregroundStyle(DaylightTheme.accent)
-                        .font(.title3)
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Bank & Liquid Balances")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.primary)
-
-                        Text("Everyday: \(AustralianMoneyFormatter.format(cents: summary.everydayAvailableBankBalanceCents)) • Cash After Bills: \(AustralianMoneyFormatter.format(cents: summary.availableCashAfterCommitmentsCents))")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-
-                    Spacer()
-                }
+        BankAndLiquidBalancesCard(
+            summary: summary,
+            accounts: store.accounts,
+            isAmountsHidden: isAmountsHidden,
+            isExpanded: $showingAccountBalances,
+            onManageAccounts: {
+                store.selectedSection = .accounts
             }
-        }
-    }
-
-    private func balanceStatTile(
-        title: String,
-        amountCents: MoneyCents,
-        caption: String,
-        icon: String,
-        tint: Color
-    ) -> some View {
-        DaylightCard(padding: DaylightTheme.Spacing.sm) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Image(systemName: icon)
-                        .foregroundStyle(tint)
-                    Text(title)
-                        .font(DaylightTypography.captionMedium)
-                        .foregroundStyle(DaylightTheme.textSecondary(for: colorScheme))
-                    Spacer()
-                }
-                Text(AustralianMoneyFormatter.format(cents: amountCents))
-                    .font(DaylightTypography.financialAmount(size: 20, weight: .bold))
-                Text(caption)
-                    .font(DaylightTypography.finePrint)
-                    .foregroundStyle(DaylightTheme.textSecondary(for: colorScheme))
-                    .lineLimit(2)
-            }
-        }
+        )
     }
 
     // MARK: - Unclassified / Uncertain Transactions Review Banner

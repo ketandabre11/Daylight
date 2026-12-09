@@ -597,7 +597,7 @@ public struct SettingsPrivacyView: View {
                 Divider()
 
                 VStack(spacing: 12) {
-                    labeledFieldRow("Preferred Name") {
+                    labeledFieldRow("Preferred Name", showsInputBackground: false) {
                         HStack(spacing: 6) {
                             Image(systemName: "lock.fill")
                                 .font(.caption2)
@@ -607,12 +607,6 @@ public struct SettingsPrivacyView: View {
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(Color.secondary.opacity(0.1))
-                        )
                         .accessibilityLabel("Preferred Name: \(resolvedDisplayName) (Registered credential, non-editable)")
                     }
 
@@ -664,8 +658,8 @@ public struct SettingsPrivacyView: View {
                         TextField("0.00", text: $takeHomeDollarsDraft)
                             .focused($focusedProfileField, equals: .takeHomePay)
                             .multilineTextAlignment(.trailing)
-                            .textFieldStyle(.roundedBorder)
-                            .frame(maxWidth: 140)
+                            .textFieldStyle(.plain)
+                            .frame(maxWidth: .infinity)
                             #if os(iOS)
                             .keyboardType(.decimalPad)
                             #endif
@@ -678,8 +672,8 @@ public struct SettingsPrivacyView: View {
                         TextField("0.00", text: $savingsDollarsDraft)
                             .focused($focusedProfileField, equals: .savingsTarget)
                             .multilineTextAlignment(.trailing)
-                            .textFieldStyle(.roundedBorder)
-                            .frame(maxWidth: 140)
+                            .textFieldStyle(.plain)
+                            .frame(maxWidth: .infinity)
                             #if os(iOS)
                             .keyboardType(.decimalPad)
                             #endif
@@ -799,18 +793,39 @@ public struct SettingsPrivacyView: View {
         }
     }
 
-    private func labeledFieldRow<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
+    private func labeledFieldRow<Content: View>(
+        _ label: String,
+        showsInputBackground: Bool = true,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
         HStack(spacing: 12) {
             Text(label)
                 .font(.subheadline)
                 .foregroundStyle(.primary)
             Spacer()
             content()
+                .font(.footnote.weight(.medium))
+                .padding(.horizontal, 8)
+                .frame(width: 120, height: 30)
+                .background {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(showsInputBackground ? DaylightTheme.forestGreen.opacity(0.10) : .clear)
+                }
         }
     }
 
     private func compactDropdownLabel(_ text: String) -> some View {
-        DaylightDropdownPill(text)
+        HStack(spacing: 5) {
+            Text(text)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 4)
+            Image(systemName: "chevron.up.chevron.down")
+                .font(.system(size: 9.5, weight: .semibold))
+                .opacity(0.85)
+        }
+        .foregroundStyle(DaylightTheme.forestGreen)
+        .contentShape(Rectangle())
     }
 
     // MARK: - 3. Workspace Tools & Appearance Card

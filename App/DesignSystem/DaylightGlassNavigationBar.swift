@@ -105,7 +105,7 @@ public struct DaylightGlassNavigationBar: View {
             if isBarSection(newSection) {
                 let springAnimation: Animation = reduceMotion
                     ? .easeInOut(duration: 0.15)
-                    : .spring(response: 0.35, dampingFraction: 0.78)
+                    : .spring(response: 0.38, dampingFraction: 0.86)
                 withAnimation(springAnimation) {
                     activeIndicatorSection = newSection
                 }
@@ -126,14 +126,14 @@ public struct DaylightGlassNavigationBar: View {
     private func tabItem(section: AppNavigationSection, title: String, icon: String) -> some View {
         let isSelected = selectedSection == section || activeIndicatorSection == section
         let activeTint = colorScheme == .dark
-            ? DaylightTheme.Lime.primary.opacity(0.16)
-            : Color.white.opacity(0.38)
+            ? DaylightTheme.Lime.primary.opacity(0.30)
+            : Color.white.opacity(0.44)
         let activeBorder = colorScheme == .dark
-            ? Color.white.opacity(0.30)
-            : DaylightTheme.accentEmerald.opacity(0.22)
-        let activeHighlight = colorScheme == .dark
-            ? Color.white.opacity(0.14)
+            ? Color.white.opacity(0.36)
             : Color.white.opacity(0.72)
+        let activeHighlight = colorScheme == .dark
+            ? Color.white.opacity(0.20)
+            : Color.white.opacity(0.88)
         let activeShadow = colorScheme == .dark
             ? Color.black.opacity(0.20)
             : DaylightTheme.accentEmerald.opacity(0.10)
@@ -145,11 +145,7 @@ public struct DaylightGlassNavigationBar: View {
                 // Sliding Selection Highlight Capsule
                 if activeIndicatorSection == section {
                     Capsule()
-                        .fill(.ultraThinMaterial)
-                        .overlay(
-                            Capsule()
-                                .fill(activeTint)
-                        )
+                        .glassEffect(.regular.tint(activeTint).interactive(), in: Capsule())
                         .overlay(
                             Capsule()
                                 .stroke(
@@ -168,8 +164,8 @@ public struct DaylightGlassNavigationBar: View {
                         .frame(height: isCompact ? 40 : 44)
                         .shadow(
                             color: activeShadow,
-                            radius: 5,
-                            y: 2
+                            radius: 7,
+                            y: 3
                         )
                         .matchedGeometryEffect(id: "nav_sliding_indicator", in: navIndicatorNamespace)
                         .padding(.horizontal, 4)
@@ -214,17 +210,20 @@ public struct DaylightGlassNavigationBar: View {
                 // When Assistant is the active indicator target, the sliding indicator smoothly docks here
                 if activeIndicatorSection == .assistant {
                     Circle()
-                        .fill(
-                            colorScheme == .dark
-                                ? DaylightTheme.Lime.primary.opacity(0.25)
-                                : DaylightTheme.accentEmerald.opacity(0.16)
+                        .glassEffect(
+                            .regular.tint(
+                                colorScheme == .dark
+                                    ? DaylightTheme.Lime.primary.opacity(0.36)
+                                    : Color.white.opacity(0.48)
+                            ).interactive(),
+                            in: Circle()
                         )
                         .overlay(
                             Circle()
                                 .stroke(
                                     colorScheme == .dark
-                                        ? DaylightTheme.Lime.primary.opacity(0.45)
-                                        : DaylightTheme.accentEmerald.opacity(0.30),
+                                        ? DaylightTheme.Lime.primary.opacity(0.60)
+                                        : Color.white.opacity(0.80),
                                     lineWidth: 1.5
                                 )
                         )
@@ -273,11 +272,11 @@ public struct DaylightGlassNavigationBar: View {
 
     private func itemColor(isSelected: Bool) -> Color {
         if isSelected {
-            return colorScheme == .dark ? DaylightTheme.Lime.primary : DaylightTheme.accentEmerald
+            return colorScheme == .dark ? DaylightTheme.Lime.primary : Color.white
         } else {
             return colorScheme == .dark
-                ? Color.white.opacity(0.65)
-                : Color(red: 44/255, green: 79/255, blue: 63/255).opacity(0.80)
+                ? Color.white.opacity(0.76)
+                : Color.white.opacity(0.82)
         }
     }
 
@@ -290,7 +289,7 @@ public struct DaylightGlassNavigationBar: View {
 
         let springAnimation: Animation = reduceMotion
             ? .easeInOut(duration: 0.15)
-            : .spring(response: 0.35, dampingFraction: 0.78)
+            : .spring(response: 0.38, dampingFraction: 0.86)
 
         // Animate the sliding indicator capsule smoothly
         withAnimation(springAnimation) {
@@ -309,25 +308,24 @@ public struct DaylightGlassNavigationBar: View {
 
     private var glassCapsuleBackground: some View {
         Capsule()
-            .fill(
-                colorScheme == .dark
-                    ? Color(red: 11/255, green: 42/255, blue: 29/255).opacity(0.85)
-                    : DaylightTheme.lightCream.opacity(0.90)
-            )
-            .background(
-                Capsule()
-                    .fill(.ultraThinMaterial)
-            )
+            .fill(navigationBarTint)
+            .glassEffect(.regular.tint(navigationBarTint).interactive(), in: Capsule())
             .frame(height: isCompact ? 48 : 60)
             .allowsHitTesting(false)
+    }
+
+    private var navigationBarTint: Color {
+        colorScheme == .dark
+            ? DaylightTheme.Emerald.dark
+            : DaylightTheme.Emerald.vibrant
     }
 
     private var glassCapsuleBorder: some View {
         Capsule()
             .stroke(
                 colorScheme == .dark
-                    ? Color.white.opacity(0.18)
-                    : Color(red: 14/255, green: 104/255, blue: 56/255).opacity(0.16),
+                    ? Color.white.opacity(0.26)
+                    : Color.white.opacity(0.38),
                 lineWidth: 1
             )
             .frame(height: isCompact ? 48 : 60)

@@ -18,6 +18,7 @@ public struct ContentView: View {
                 compactTabShell
             }
         }
+        .daylightNativeVerticalScrollBounce()
         .preferredColorScheme(store.profile.themePreference.colorScheme)
         .scrollIndicators(.hidden)
         .task {

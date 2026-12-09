@@ -368,7 +368,6 @@ public struct AccountsView: View {
     public var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: DaylightTheme.Spacing.lg) {
-                cdrArchitectureTransparencyCard
                 accountsListSection
                 consentRecordsSection
             }
@@ -448,21 +447,7 @@ public struct AccountsView: View {
         }
     }
 
-    private var cdrArchitectureTransparencyCard: some View {
-        DaylightCard {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    DaylightBadge("Open Banking / CDR Adapter Architecture", icon: "shield.lefthalf.filled", tone: .neutral)
-                    Spacer()
-                }
-                Text("Australian Consumer Data Right (CDR) & Manual Statement Support")
-                    .font(.headline)
-                Text("Daylight uses a provider-agnostic Account Connection Adapter interface supporting manual accounts, Australian CSV statement imports, and CDR Open Banking consent lifecycles. Note: Live CDR data sharing requires ACCC Data Recipient accreditation or an approved CDR intermediary. This build operates in local Manual / CDR Sandbox Simulation mode and never scrapes bank credentials.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        }
-    }
+    
 
     private var accountsListSection: some View {
         VStack(alignment: .leading, spacing: DaylightTheme.Spacing.sm) {

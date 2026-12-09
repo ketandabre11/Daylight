@@ -1929,6 +1929,27 @@ struct DaylightMoneyAustralianTests {
                 profile: novemberPayProfile
             ) == 3
         )
+        #expect(
+            FinancialCalculationEngine.nextScheduledPayDate(
+                referenceDate: sydneyDate(2026, 11, 6),
+                profile: novemberPayProfile
+            ) == cal.startOfDay(for: sydneyDate(2026, 12, 5))
+        )
+
+        var decemberPayProfile = profile
+        decemberPayProfile.nextPayDate = sydneyDate(2026, 12, 1, 0, 0, 0)
+        #expect(
+            FinancialCalculationEngine.nextScheduledPayDate(
+                referenceDate: sydneyDate(2026, 12, 2),
+                profile: decemberPayProfile
+            ) == cal.startOfDay(for: sydneyDate(2027, 1, 1))
+        )
+        #expect(
+            FinancialCalculationEngine.daysUntilNextPayDate(
+                referenceDate: sydneyDate(2026, 12, 2),
+                profile: decemberPayProfile
+            ) == 30
+        )
 
         // 1. January 31 to February (28 days in 2026 common year)
         let boundsJan31 = FinancialCalculationEngine.currentPeriodHalfOpenBounds(referenceDate: sydneyDate(2026, 2, 10), profile: profile)

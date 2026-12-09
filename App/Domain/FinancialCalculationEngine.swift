@@ -125,13 +125,12 @@ public enum FinancialCalculationEngine {
         return (periodStart, periodEndExclusive, totalDays, elapsed, remaining)
     }
 
-    /// Returns the number of calendar days until the next scheduled payday.
-    /// This is intentionally independent from the active budget period, which may
-    /// be a calendar month and therefore have a different remaining-day count.
-    public static func daysUntilNextPayDate(
+    /// Returns the next scheduled payday after `referenceDate`, keeping the configured pay date as the
+    /// recurring-cycle anchor (including its original day when shorter months require clamping).
+    public static func nextScheduledPayDate(
         referenceDate: Date,
         profile: UserProfile
-    ) -> Int {
+    ) -> Date {
         let cal = AustralianDateHelper.calendar(for: profile.timeZoneId)
         let today = cal.startOfDay(for: referenceDate)
         var nextPay = cal.startOfDay(for: profile.nextPayDate)
@@ -157,10 +156,26 @@ public enum FinancialCalculationEngine {
         } else {
             let stepDays = max(1, profile.payFrequency.fixedCycleDays ?? profile.payFrequency.nominalPeriodDays)
             while nextPay <= today {
-                nextPay = cal.date(byAdding: .day, value: stepDays, to: nextPay) ?? nextPay
+                guard let followingPay = cal.date(byAdding: .day, value: stepDays, to: nextPay) else {
+                    return nextPay
+                }
+                nextPay = followingPay
             }
         }
 
+        return nextPay
+    }
+
+    /// Returns the number of calendar days until the next scheduled payday.
+    /// This is intentionally independent from the active budget period, which may
+    /// be a calendar month and therefore have a different remaining-day count.
+    public static func daysUntilNextPayDate(
+        referenceDate: Date,
+        profile: UserProfile
+    ) -> Int {
+        let cal = AustralianDateHelper.calendar(for: profile.timeZoneId)
+        let today = cal.startOfDay(for: referenceDate)
+        let nextPay = nextScheduledPayDate(referenceDate: referenceDate, profile: profile)
         return max(0, cal.dateComponents([.day], from: today, to: nextPay).day ?? 0)
     }
 
@@ -1332,10 +1347,11 @@ public enum FinancialCalculationEngine {
     ) -> [FinancialInsight] {
         var insights: [FinancialInsight] = []
         let cal = AustralianDateHelper.calendar(for: profile.timeZoneId)
+        let nextPayDate = nextScheduledPayDate(referenceDate: referenceDate, profile: profile)
 
         // Insight 1: Upcoming bills due before next payday
         let billsBeforePayday = recurringBills.filter { bill in
-            !bill.isDismissed && bill.nextExpectedDate >= cal.startOfDay(for: referenceDate) && bill.nextExpectedDate <= profile.nextPayDate
+            !bill.isDismissed && bill.nextExpectedDate >= cal.startOfDay(for: referenceDate) && bill.nextExpectedDate <= nextPayDate
         }
         if !billsBeforePayday.isEmpty {
             let totalDueCents = billsBeforePayday.reduce(MoneyCents(0)) { $0 + $1.expectedAmountCents }
@@ -1345,8 +1361,8 @@ public enum FinancialCalculationEngine {
                 FinancialInsight(
                     id: UUID(),
                     title: "You have \(billsBeforePayday.count) recurring payment\(billsBeforePayday.count == 1 ? "" : "s") due before payday",
-                    summary: "Upcoming commitments (\(names)) total \(AustralianMoneyFormatter.format(cents: totalDueCents)) before \(AustralianDateHelper.formatShortDate(profile.nextPayDate, timeZoneId: profile.timeZoneId)).",
-                    calculationDetail: "Sum of \(billsBeforePayday.count) confirmed/predicted bills falling between today and your configured next pay date.",
+                    summary: "Upcoming commitments (\(names)) total \(AustralianMoneyFormatter.format(cents: totalDueCents)) before \(AustralianDateHelper.formatShortDate(nextPayDate, timeZoneId: profile.timeZoneId)).",
+                    calculationDetail: "Sum of \(billsBeforePayday.count) confirmed/predicted bills falling between today and your next scheduled payday.",
                     actionableRecommendation: "Your daily allowance already reserves confirmed fixed commitments, so your Everyday Account only needs \(AustralianMoneyFormatter.format(cents: totalDueCents)) ready for direct debits.",
                     severity: .headsUp,
                     relatedCategory: billsBeforePayday.first?.category,
