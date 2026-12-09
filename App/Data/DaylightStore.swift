@@ -24,6 +24,74 @@ public struct TenantWorkspaceSnapshot: Codable, Sendable {
     public var importJobs: [ImportJobRecord]
     public var auditEvents: [AuditEvent]
     public var processedIdempotencyKeys: [String]
+    public var dailyAllowanceRecords: [DailyAllowanceRecord]
+    public var unspentBalanceEntries: [UnspentBalanceEntry]
+
+    private enum CodingKeys: String, CodingKey {
+        case tenantId, profile, accounts, consentRecords, transactions, merchantRules
+        case fixedCommitments, categoryBudgets, recurringPredictions, savingsGoals
+        case notificationPreferences, notifications, importJobs, auditEvents
+        case processedIdempotencyKeys, dailyAllowanceRecords, unspentBalanceEntries
+    }
+
+    public init(
+        tenantId: String,
+        profile: UserProfile,
+        accounts: [FinancialAccount],
+        consentRecords: [ConsentRecord],
+        transactions: [TransactionRecord],
+        merchantRules: [MerchantRule],
+        fixedCommitments: [FixedCommitment],
+        categoryBudgets: [CategoryBudget],
+        recurringPredictions: [RecurringPaymentPrediction],
+        savingsGoals: [SavingsGoal],
+        notificationPreferences: NotificationPreferences,
+        notifications: [AppNotification],
+        importJobs: [ImportJobRecord],
+        auditEvents: [AuditEvent],
+        processedIdempotencyKeys: [String],
+        dailyAllowanceRecords: [DailyAllowanceRecord] = [],
+        unspentBalanceEntries: [UnspentBalanceEntry] = []
+    ) {
+        self.tenantId = tenantId
+        self.profile = profile
+        self.accounts = accounts
+        self.consentRecords = consentRecords
+        self.transactions = transactions
+        self.merchantRules = merchantRules
+        self.fixedCommitments = fixedCommitments
+        self.categoryBudgets = categoryBudgets
+        self.recurringPredictions = recurringPredictions
+        self.savingsGoals = savingsGoals
+        self.notificationPreferences = notificationPreferences
+        self.notifications = notifications
+        self.importJobs = importJobs
+        self.auditEvents = auditEvents
+        self.processedIdempotencyKeys = processedIdempotencyKeys
+        self.dailyAllowanceRecords = dailyAllowanceRecords
+        self.unspentBalanceEntries = unspentBalanceEntries
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        tenantId = try container.decode(String.self, forKey: .tenantId)
+        profile = try container.decode(UserProfile.self, forKey: .profile)
+        accounts = try container.decode([FinancialAccount].self, forKey: .accounts)
+        consentRecords = try container.decode([ConsentRecord].self, forKey: .consentRecords)
+        transactions = try container.decode([TransactionRecord].self, forKey: .transactions)
+        merchantRules = try container.decode([MerchantRule].self, forKey: .merchantRules)
+        fixedCommitments = try container.decode([FixedCommitment].self, forKey: .fixedCommitments)
+        categoryBudgets = try container.decode([CategoryBudget].self, forKey: .categoryBudgets)
+        recurringPredictions = try container.decode([RecurringPaymentPrediction].self, forKey: .recurringPredictions)
+        savingsGoals = try container.decode([SavingsGoal].self, forKey: .savingsGoals)
+        notificationPreferences = try container.decode(NotificationPreferences.self, forKey: .notificationPreferences)
+        notifications = try container.decode([AppNotification].self, forKey: .notifications)
+        importJobs = try container.decode([ImportJobRecord].self, forKey: .importJobs)
+        auditEvents = try container.decode([AuditEvent].self, forKey: .auditEvents)
+        processedIdempotencyKeys = try container.decode([String].self, forKey: .processedIdempotencyKeys)
+        dailyAllowanceRecords = try container.decodeIfPresent([DailyAllowanceRecord].self, forKey: .dailyAllowanceRecords) ?? []
+        unspentBalanceEntries = try container.decodeIfPresent([UnspentBalanceEntry].self, forKey: .unspentBalanceEntries) ?? []
+    }
 }
 
 public enum StoreAuthorizationError: LocalizedError, Equatable {
@@ -42,6 +110,23 @@ public enum StoreAuthorizationError: LocalizedError, Equatable {
             return "Split amounts (\(AustralianMoneyFormatter.format(cents: actual))) must equal the transaction total (\(AustralianMoneyFormatter.format(cents: expected)))."
         case .invalidTransactionDirection(let kind, let direction):
             return "\(kind.displayName) cannot use the \(direction == .debit ? "expense" : "income") direction."
+        }
+    }
+}
+
+public enum UnspentBalanceError: LocalizedError, Equatable {
+    case invalidAmount
+    case insufficientBalance(requestedCents: MoneyCents, availableCents: MoneyCents)
+    case adjustmentNoteRequired
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidAmount:
+            return "Enter an amount greater than zero."
+        case .insufficientBalance(let requested, let available):
+            return "The withdrawal (\(AustralianMoneyFormatter.format(cents: requested))) exceeds the available unspent balance (\(AustralianMoneyFormatter.format(cents: available)))."
+        case .adjustmentNoteRequired:
+            return "Add a note explaining this balance adjustment."
         }
     }
 }
@@ -163,6 +248,28 @@ public final class DaylightStore {
     public var auditEvents: [AuditEvent] {
         activeWorkspace.auditEvents.sorted { $0.createdAt > $1.createdAt }
     }
+    public var dailyAllowanceRecords: [DailyAllowanceRecord] {
+        activeWorkspace.dailyAllowanceRecords
+    }
+    public var settledDailyAllowanceRecords: [DailyAllowanceRecord] {
+        dailyAllowanceRecords.filter { $0.status == .settled }.sorted { $0.date > $1.date }
+    }
+    public var unspentBalanceEntries: [UnspentBalanceEntry] {
+        activeWorkspace.unspentBalanceEntries.sorted { $0.createdAt > $1.createdAt }
+    }
+    public var unspentBalanceCents: MoneyCents {
+        activeWorkspace.unspentBalanceEntries.reduce(0) { $0 + $1.amountCents }
+    }
+    public var todaysDailyAllowanceRecord: DailyAllowanceRecord? {
+        let calendar = AustralianDateHelper.calendar(for: profile.timeZoneId)
+        let dateKey = DailyAllowanceLedgerService.localDateKey(
+            for: referenceDate,
+            calendar: calendar
+        )
+        return dailyAllowanceRecords.first {
+            $0.localDateKey == dateKey && $0.timeZoneId == profile.timeZoneId
+        }
+    }
 
     public var unreadNotificationCount: Int {
         activeWorkspace.notifications.filter { !$0.isRead }.count
@@ -271,10 +378,47 @@ public final class DaylightStore {
         self.demoWorkspace = resolvedDemo
         self.personalWorkspace = resolvedPersonal
 
-        let currentWS = savedMode ? resolvedDemo : resolvedPersonal
+        var currentWS = savedMode ? resolvedDemo : resolvedPersonal
         let activeTid = savedMode ? Self.demoTenantId : Self.personalTenantId
         let fetchedCats = (try? dbInstance?.fetchCategories(forTenant: activeTid, includeArchived: true)) ?? []
         let initialArchivedCats = Set(fetchedCats.filter(\.isArchived).compactMap { AustralianCategory(rawValue: $0.categoryCode) })
+        let initialProfile = currentWS.profile
+        let initialAccounts = currentWS.accounts
+        let initialTransactions = currentWS.transactions
+        let initialFixedCommitments = currentWS.fixedCommitments
+        let initialCategoryBudgets = currentWS.categoryBudgets
+        let initialSavingsGoals = currentWS.savingsGoals
+        let ledgerChanged = DailyAllowanceLedgerService.reconcile(
+            workspace: &currentWS,
+            referenceDate: referenceDate,
+            archivedCategories: initialArchivedCats,
+            allowanceForDate: { date in
+                FinancialCalculationEngine.calculateDailyAllowanceSummary(
+                    referenceDate: date,
+                    profile: initialProfile,
+                    accounts: initialAccounts,
+                    transactions: initialTransactions,
+                    fixedCommitments: initialFixedCommitments,
+                    categoryBudgets: initialCategoryBudgets,
+                    savingsGoals: initialSavingsGoals,
+                    archivedCategories: initialArchivedCats
+                ).baselineDailyAllowanceCents
+            }
+        )
+        if savedMode {
+            self.demoWorkspace = currentWS
+        } else {
+            self.personalWorkspace = currentWS
+        }
+        if ledgerChanged {
+            try? dbInstance?.saveTenantSnapshot(currentWS)
+        }
+        let initialDailyAllowance = currentWS.dailyAllowanceRecords.first {
+            $0.localDateKey == DailyAllowanceLedgerService.localDateKey(
+                for: referenceDate,
+                calendar: AustralianDateHelper.calendar(for: currentWS.profile.timeZoneId)
+            ) && $0.timeZoneId == currentWS.profile.timeZoneId
+        }?.allowanceCents
 
         let initialSummary = FinancialCalculationEngine.calculateDailyAllowanceSummary(
             referenceDate: referenceDate,
@@ -284,7 +428,8 @@ public final class DaylightStore {
             fixedCommitments: currentWS.fixedCommitments,
             categoryBudgets: currentWS.categoryBudgets,
             savingsGoals: currentWS.savingsGoals,
-            archivedCategories: initialArchivedCats
+            archivedCategories: initialArchivedCats,
+            dailyAllowanceOverrideCents: initialDailyAllowance
         )
         let initialCatProgress = FinancialCalculationEngine.calculateCategoryBudgetsProgress(
             referenceDate: referenceDate,
@@ -366,7 +511,7 @@ public final class DaylightStore {
 
         let archivedCats = Set(workspaceCategories.filter(\.isArchived).compactMap { AustralianCategory(rawValue: $0.categoryCode) })
 
-        let summary = FinancialCalculationEngine.calculateDailyAllowanceSummary(
+        let initialSummary = FinancialCalculationEngine.calculateDailyAllowanceSummary(
             referenceDate: referenceDate,
             profile: ws.profile,
             accounts: ws.accounts,
@@ -375,6 +520,47 @@ public final class DaylightStore {
             categoryBudgets: ws.categoryBudgets,
             savingsGoals: ws.savingsGoals,
             archivedCategories: archivedCats
+        )
+        let ledgerProfile = ws.profile
+        let ledgerAccounts = ws.accounts
+        let ledgerTransactions = ws.transactions
+        let ledgerFixedCommitments = ws.fixedCommitments
+        let ledgerCategoryBudgets = ws.categoryBudgets
+        let ledgerSavingsGoals = ws.savingsGoals
+        let ledgerChanged = DailyAllowanceLedgerService.reconcile(
+            workspace: &ws,
+            referenceDate: referenceDate,
+            archivedCategories: archivedCats,
+            allowanceForDate: { date in
+                FinancialCalculationEngine.calculateDailyAllowanceSummary(
+                    referenceDate: date,
+                    profile: ledgerProfile,
+                    accounts: ledgerAccounts,
+                    transactions: ledgerTransactions,
+                    fixedCommitments: ledgerFixedCommitments,
+                    categoryBudgets: ledgerCategoryBudgets,
+                    savingsGoals: ledgerSavingsGoals,
+                    archivedCategories: archivedCats
+                ).baselineDailyAllowanceCents
+            }
+        )
+        let todayKey = DailyAllowanceLedgerService.localDateKey(
+            for: referenceDate,
+            calendar: AustralianDateHelper.calendar(for: ws.profile.timeZoneId)
+        )
+        let frozenAllowance = ws.dailyAllowanceRecords.first {
+            $0.localDateKey == todayKey && $0.timeZoneId == ws.profile.timeZoneId
+        }?.allowanceCents
+        let summary = FinancialCalculationEngine.calculateDailyAllowanceSummary(
+            referenceDate: referenceDate,
+            profile: ws.profile,
+            accounts: ws.accounts,
+            transactions: ws.transactions,
+            fixedCommitments: ws.fixedCommitments,
+            categoryBudgets: ws.categoryBudgets,
+            savingsGoals: ws.savingsGoals,
+            archivedCategories: archivedCats,
+            dailyAllowanceOverrideCents: frozenAllowance ?? initialSummary.todaysStartingAllowanceCents
         )
         let catProgress = FinancialCalculationEngine.calculateCategoryBudgetsProgress(
             referenceDate: referenceDate,
@@ -434,6 +620,9 @@ public final class DaylightStore {
         if persistToDisk {
             syncOSNotificationsInBackground(workspace: ws, summary: summary)
         }
+        if ledgerChanged {
+            saveWorkspacesIfNeeded()
+        }
     }
 
     /// Calculates or returns spending analytics for a specific year and month within the active workspace.
@@ -448,6 +637,66 @@ public final class DaylightStore {
             savingsGoals: ws.savingsGoals,
             timeZoneId: ws.profile.timeZoneId
         )
+    }
+
+    public func withdrawUnspentBalance(amountCents: MoneyCents, note: String = "Withdrawal") throws {
+        guard amountCents > 0 else { throw UnspentBalanceError.invalidAmount }
+        let availableCents = unspentBalanceCents
+        guard amountCents <= availableCents else {
+            throw UnspentBalanceError.insufficientBalance(
+                requestedCents: amountCents,
+                availableCents: availableCents
+            )
+        }
+        addUnspentBalanceEntry(
+            type: .withdrawal,
+            amountCents: -amountCents,
+            note: note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Withdrawal" : note
+        )
+    }
+
+    public func adjustUnspentBalance(by amountCents: MoneyCents, note: String) throws {
+        let trimmedNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard amountCents != 0 else { throw UnspentBalanceError.invalidAmount }
+        guard !trimmedNote.isEmpty else { throw UnspentBalanceError.adjustmentNoteRequired }
+        addUnspentBalanceEntry(type: .adjustment, amountCents: amountCents, note: trimmedNote)
+    }
+
+    private func addUnspentBalanceEntry(
+        type: UnspentBalanceEntry.EntryType,
+        amountCents: MoneyCents,
+        note: String
+    ) {
+        var workspace = activeWorkspace
+        let calendar = AustralianDateHelper.calendar(for: workspace.profile.timeZoneId)
+        let entry = UnspentBalanceEntry(
+            id: UUID(),
+            tenantId: workspace.tenantId,
+            date: referenceDate,
+            localDateKey: DailyAllowanceLedgerService.localDateKey(for: referenceDate, calendar: calendar),
+            type: type,
+            amountCents: amountCents,
+            sourceDailyAllowanceId: nil,
+            note: note,
+            createdAt: referenceDate
+        )
+        workspace.unspentBalanceEntries.append(entry)
+        workspace.auditEvents.insert(
+            AuditEvent(
+                id: UUID(),
+                tenantId: workspace.tenantId,
+                action: type == .withdrawal ? "UNSPENT_BALANCE_WITHDRAWAL" : "UNSPENT_BALANCE_ADJUSTMENT",
+                entityType: "UnspentBalanceEntry",
+                entityId: entry.id.uuidString,
+                summary: "\(type == .withdrawal ? "Withdrew" : "Adjusted") \(AustralianMoneyFormatter.format(cents: amountCents)) from the Unspent Balance. \(note)",
+                createdAt: referenceDate
+            ),
+            at: 0
+        )
+        if workspace.auditEvents.count > 250 {
+            workspace.auditEvents = Array(workspace.auditEvents.prefix(250))
+        }
+        activeWorkspace = workspace
     }
 
     private func syncOSNotificationsInBackground(

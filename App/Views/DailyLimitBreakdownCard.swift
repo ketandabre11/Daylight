@@ -4,7 +4,7 @@ import SwiftUI
 ///
 /// Follows progressive disclosure:
 ///  1. Primary summary: Always visible, showing today's limit and normal baseline.
-///  2. Contextual pace note: Explains variance between today's limit and normal baseline.
+///  2. Contextual pace note: Explains a frozen daily allowance when it differs from the current baseline.
 ///  3. "How is this calculated?": Expandable on demand, showing the step-by-step financial formula.
 public struct DailyLimitBreakdownCard: View {
     @Bindable var store: DaylightStore
@@ -56,10 +56,6 @@ public struct DailyLimitBreakdownCard: View {
     /// Spending recorded for later dates in this period, which is set aside already.
     private var reservedFutureCents: MoneyCents {
         max(0, summary.totalFlexibleSpentInPeriodCents - summary.flexibleSpentPriorToTodayCents - summary.flexibleSpentTodayCents)
-    }
-
-    private var spendingMoneyLeftAtStartOfTodayCents: MoneyCents {
-        max(0, summary.totalFlexibleBudgetForPeriodCents - summary.flexibleSpentPriorToTodayCents - reservedFutureCents)
     }
 
     private var periodIncomeWasConverted: Bool {
@@ -187,13 +183,11 @@ public struct DailyLimitBreakdownCard: View {
         let difference = summary.todaysStartingAllowanceCents - summary.baselineDailyAllowanceCents
         if abs(difference) > 1 {
             HStack(alignment: .top, spacing: 8) {
-                Image(systemName: difference > 0 ? "arrow.up.circle.fill" : "arrow.down.circle.fill")
+                Image(systemName: "lock.fill")
                     .font(.subheadline)
-                    .foregroundStyle(difference > 0 ? DaylightTheme.positive : DaylightTheme.warning)
+                    .foregroundStyle(DaylightTheme.accent)
 
-                Text(difference > 0
-                     ? "Your limit is higher today because you spent less earlier this period (+\(money(difference))/day)."
-                     : "Your limit is lower today because earlier spending is spread across the remaining days (−\(money(abs(difference)))/day).")
+                Text("Today's allowance was fixed at the start of the day and remains unchanged.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -203,7 +197,7 @@ public struct DailyLimitBreakdownCard: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: DaylightTheme.Radius.sm)
-                    .fill((difference > 0 ? DaylightTheme.positive : DaylightTheme.warning).opacity(0.08))
+                    .fill(DaylightTheme.accent.opacity(0.08))
             )
         }
     }
@@ -387,36 +381,15 @@ public struct DailyLimitBreakdownCard: View {
                 trailing: "\(summary.remainingDaysInPeriod) day\(summary.remainingDaysInPeriod == 1 ? "" : "s") left"
             )
 
-            equationRow(symbol: "", label: "Spending money", detail: nil,
-                        value: money(summary.totalFlexibleBudgetForPeriodCents))
-            equationRow(symbol: "−", label: "Previous spending", detail: nil,
-                        value: money(summary.flexibleSpentPriorToTodayCents))
-            if reservedFutureCents > 0 {
-                equationRow(symbol: "−", label: "Amount reserved for later", detail: "Spending recorded for upcoming dates",
-                            value: money(reservedFutureCents))
-            }
-
-            Divider().padding(.leading, 28)
-
-            equationRow(symbol: "=", label: "Amount available at start of today", detail: nil,
-                        value: money(spendingMoneyLeftAtStartOfTodayCents))
-            equationRow(
-                symbol: "÷",
-                label: "Remaining days (\(summary.remainingDaysInPeriod) left)",
-                detail: nil,
-                value: "\(summary.remainingDaysInPeriod) days"
-            )
-
-            Divider().padding(.leading, 28)
-
             equationRow(
                 symbol: "=",
-                label: "Today's starting allowance",
-                detail: nil,
-                value: money(summary.todaysStartingAllowanceCents),
-                emphasised: true,
-                highlight: DaylightTheme.accent
+                label: "Today's fixed starting allowance",
+                detail: "Unspent amounts are tracked separately",
+                value: money(summary.todaysStartingAllowanceCents)
             )
+
+            Divider().padding(.leading, 28)
+
             equationRow(symbol: "−", label: "Spent today", detail: nil,
                         value: money(summary.flexibleSpentTodayCents))
 

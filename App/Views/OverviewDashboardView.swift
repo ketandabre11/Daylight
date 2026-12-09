@@ -17,6 +17,7 @@ public struct OverviewDashboardView: View {
     @State private var showingQuickAddTransaction = false
     @State private var showingRegulatoryDisclaimer = false
     @State private var showingAccountBalances = false
+    @State private var showingUnspentBalanceHistory = false
     @State private var selectedTransactionForDetail: TransactionRecord? = nil
     @State private var isAmountsHidden = false
     public init(
@@ -50,7 +51,7 @@ public struct OverviewDashboardView: View {
 
             ScrollViewReader { scrollProxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: DaylightTheme.Spacing.lg) {
+                    LazyVStack(alignment: .leading, spacing: DaylightTheme.Spacing.lg) {
                         if store.isDemoMode {
                             demoModeBanner
                         }
@@ -132,6 +133,9 @@ public struct OverviewDashboardView: View {
         }
         .background(DaylightAtmosphericBackground())
         .toolbar(.hidden, for: .navigationBar)
+        .navigationDestination(isPresented: $showingUnspentBalanceHistory) {
+            UnspentBalanceHistoryView(store: store, isAmountsHidden: isAmountsHidden)
+        }
         .sheet(isPresented: $showingQuickAddTransaction) {
             ManualTransactionSheet(store: store)
         }
@@ -243,6 +247,7 @@ public struct OverviewDashboardView: View {
         .padding(.horizontal, DaylightTheme.Spacing.md)
         .padding(.top, isNavigationBarCompact ? 3 : 6)
         .padding(.bottom, isNavigationBarCompact ? 3 : 6)
+        .frame(minHeight: 50)
         .accessibilityValue(isNavigationBarCompact ? "Compact" : "Expanded")
     }
 
@@ -300,6 +305,7 @@ public struct OverviewDashboardView: View {
                 safeToSpendCents: summary.todaysRemainingAllowanceCents,
                 availableBalanceCents: summary.everydayAvailableBankBalanceCents,
                 spentTodayCents: summary.flexibleSpentTodayCents,
+                unspentBalanceCents: store.unspentBalanceCents,
                 nextPayDate: FinancialCalculationEngine.nextScheduledPayDate(
                     referenceDate: store.referenceDate,
                     profile: store.profile
@@ -314,6 +320,9 @@ public struct OverviewDashboardView: View {
                 isAmountsHidden: $isAmountsHidden,
                 onInfoTapped: {
                     store.showingCalculationExplainer = true
+                },
+                onUnspentBalanceTapped: {
+                    showingUnspentBalanceHistory = true
                 }
             )
 
@@ -361,7 +370,7 @@ public struct OverviewDashboardView: View {
                         Text("Today's spending is \(AustralianMoneyFormatter.format(cents: overBy)) above your daily target — and that's completely okay.")
                             .font(DaylightTypography.subheadlineMedium)
                             .foregroundStyle(DaylightTheme.GlassText.primary)
-                        Text("Daylight automatically spreads this across the remaining \(max(1, summary.remainingDaysInPeriod - 1)) days of your period, or you can adjust your budget target.")
+                        Text("Today's allowance stays fixed. Any unspent amount is tracked separately and never added to tomorrow's allowance.")
                             .font(DaylightTypography.caption)
                             .foregroundStyle(DaylightTheme.GlassText.secondary)
                     }

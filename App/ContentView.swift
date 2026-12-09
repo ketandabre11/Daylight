@@ -71,10 +71,9 @@ public struct ContentView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .daylightScrollPositionChanged)) { notification in
             guard store.selectedSection != .assistant,
-                  let offset = notification.userInfo?["offset"] as? CGFloat else { return }
-            let shouldCompact = offset > 12
+                  let shouldCompact = notification.userInfo?["isCompact"] as? Bool else { return }
             guard shouldCompact != isNavigationBarCompact else { return }
-            withAnimation(.spring(response: 0.42, dampingFraction: 0.9)) {
+            withAnimation(.easeInOut(duration: 0.16)) {
                 isNavigationBarCompact = shouldCompact
             }
         }

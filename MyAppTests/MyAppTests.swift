@@ -3410,3 +3410,234 @@ struct DaylightMoneySpendingAnalyticsTests {
         #expect(AustralianMoneyFormatter.format(cents: Int64.min).hasPrefix("-$"))
     }
 }
+
+@Suite(.serialized)
+@MainActor
+struct UnspentBalanceLedgerTests {
+    private let timeZoneId = AustralianTimeZone.sydney.rawValue
+
+    private func makeTransaction(on date: Date, amountCents: MoneyCents, tenantId: String) -> TransactionRecord {
+        TransactionRecord(
+            id: UUID(),
+            tenantId: tenantId,
+            accountId: UUID(),
+            sourceTransactionId: nil,
+            reconciliationFingerprint: UUID().uuidString,
+            merchantName: "Groceries",
+            rawDescription: "GROCERY STORE",
+            occurredAt: date,
+            amountCents: amountCents,
+            direction: .debit,
+            category: .groceries,
+            classificationConfidence: 1,
+            status: .posted,
+            kind: .expense,
+            isRecurring: false,
+            paymentRail: "card",
+            source: .manualEntry,
+            userNote: "",
+            excludeFromBudget: false,
+            linkedOriginalTransactionId: nil,
+            splits: [],
+            calculationVersion: 1,
+            updatedAt: date
+        )
+    }
+
+    @Test("Daily allowance stays fixed and settled contributions reconcile idempotently after transaction corrections")
+    func testSettlementAndTransactionCorrectionReconciliation() {
+        let calendar = AustralianDateHelper.calendar(for: timeZoneId)
+        let firstDay = calendar.date(from: DateComponents(year: 2026, month: 10, day: 1, hour: 12))!
+        let thirdDay = calendar.date(byAdding: .day, value: 2, to: firstDay)!
+        var workspace = DaylightStore(
+            referenceDate: firstDay,
+            startInDemoMode: true,
+            persistToDisk: false
+        ).activeWorkspace
+        workspace.dailyAllowanceRecords = []
+        workspace.unspentBalanceEntries = []
+        workspace.transactions = []
+
+        _ = DailyAllowanceLedgerService.reconcile(
+            workspace: &workspace,
+            referenceDate: firstDay,
+            allowanceForDate: { _ in 1_000 }
+        )
+        _ = DailyAllowanceLedgerService.reconcile(
+            workspace: &workspace,
+            referenceDate: firstDay,
+            allowanceForDate: { _ in 2_000 }
+        )
+        #expect(workspace.dailyAllowanceRecords[0].allowanceCents == 1_000)
+        workspace.transactions = [
+            makeTransaction(on: firstDay, amountCents: 400, tenantId: workspace.tenantId)
+        ]
+        _ = DailyAllowanceLedgerService.reconcile(
+            workspace: &workspace,
+            referenceDate: firstDay,
+            allowanceForDate: { _ in 1_000 }
+        )
+
+        _ = DailyAllowanceLedgerService.reconcile(
+            workspace: &workspace,
+            referenceDate: thirdDay,
+            allowanceForDate: { _ in 1_000 }
+        )
+
+        #expect(workspace.dailyAllowanceRecords.count == 3)
+        #expect(workspace.dailyAllowanceRecords[0].status == .settled)
+        #expect(workspace.dailyAllowanceRecords[0].unspentContributionCents == 600)
+        #expect(workspace.dailyAllowanceRecords[1].unspentContributionCents == 1_000)
+        #expect(workspace.dailyAllowanceRecords[2].status == .active)
+        #expect(workspace.dailyAllowanceRecords[2].unspentContributionCents == 0)
+        #expect(workspace.unspentBalanceEntries.count == 2)
+
+        workspace.transactions[0].amountCents = 1_200
+        _ = DailyAllowanceLedgerService.reconcile(
+            workspace: &workspace,
+            referenceDate: thirdDay,
+            allowanceForDate: { _ in 1_000 }
+        )
+
+        #expect(workspace.dailyAllowanceRecords[0].unspentContributionCents == 0)
+        #expect(workspace.unspentBalanceEntries.count == 2)
+        #expect(workspace.unspentBalanceEntries.reduce(0) { $0 + $1.amountCents } == 1_000)
+        #expect(
+            DailyAllowanceLedgerService.reconcile(
+                workspace: &workspace,
+                referenceDate: thirdDay,
+                allowanceForDate: { _ in 1_000 }
+            ) == false
+        )
+    }
+
+    @Test("Unspent adjustments and withdrawals are auditable and isolated per workspace")
+    func testManualLedgerEntriesAndWorkspaceIsolation() throws {
+        let store = DaylightStore(
+            referenceDate: Date(timeIntervalSince1970: 1_798_876_800),
+            startInDemoMode: true,
+            persistToDisk: false
+        )
+        let accountBalances = store.accounts.map(\.availableBalanceCents)
+
+        try store.adjustUnspentBalance(by: 5_000, note: "Opening balance correction")
+        try store.withdrawUnspentBalance(amountCents: 1_250, note: "One-off withdrawal")
+        #expect(store.unspentBalanceCents == 3_750)
+        #expect(store.accounts.map(\.availableBalanceCents) == accountBalances)
+        #expect(store.unspentBalanceEntries.filter { $0.type == .adjustment }.count == 1)
+        #expect(store.unspentBalanceEntries.filter { $0.type == .withdrawal }.count == 1)
+        #expect(throws: UnspentBalanceError.self) {
+            try store.withdrawUnspentBalance(amountCents: 10_000)
+        }
+
+        store.isDemoMode = false
+        #expect(store.unspentBalanceCents == 0)
+        try store.adjustUnspentBalance(by: 300, note: "Personal workspace only")
+        #expect(store.unspentBalanceCents == 300)
+
+        store.isDemoMode = true
+        #expect(store.unspentBalanceCents == 3_750)
+    }
+
+    @Test("SQLite and legacy snapshot Codable preserve or safely default ledger data")
+    func testLedgerPersistenceAndBackwardCompatibleSnapshotDecoding() throws {
+        let store = DaylightStore(
+            referenceDate: Date(timeIntervalSince1970: 1_798_876_800),
+            startInDemoMode: true,
+            persistToDisk: false
+        )
+        try store.adjustUnspentBalance(by: 2_500, note: "Persistence test")
+        let snapshot = store.activeWorkspace
+        let database = try SQLitePersistenceDatabase(inMemory: true)
+        try database.saveTenantSnapshot(snapshot)
+        let reloaded = try #require(try database.loadTenantSnapshot(tenantId: snapshot.tenantId))
+        #expect(reloaded.dailyAllowanceRecords == snapshot.dailyAllowanceRecords)
+        #expect(reloaded.unspentBalanceEntries == snapshot.unspentBalanceEntries)
+
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let encoded = try encoder.encode(snapshot)
+        var object = try #require(
+            JSONSerialization.jsonObject(with: encoded) as? [String: Any]
+        )
+        object.removeValue(forKey: "dailyAllowanceRecords")
+        object.removeValue(forKey: "unspentBalanceEntries")
+        let legacyData = try JSONSerialization.data(withJSONObject: object)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let legacySnapshot = try decoder.decode(TenantWorkspaceSnapshot.self, from: legacyData)
+        #expect(legacySnapshot.dailyAllowanceRecords.isEmpty)
+        #expect(legacySnapshot.unspentBalanceEntries.isEmpty)
+    }
+
+    @Test("Prior-day spending does not increase or reduce today's standard daily allowance")
+    func testDailyAllowanceIsIndependentOfUnspentPreviousDays() {
+        let calendar = AustralianDateHelper.calendar(for: timeZoneId)
+        let today = calendar.date(from: DateComponents(year: 2026, month: 10, day: 15, hour: 12))!
+        let store = DaylightStore(referenceDate: today, startInDemoMode: true, persistToDisk: false)
+        let previousDay = calendar.date(byAdding: .day, value: -1, to: today)!
+        let previousDayTransaction = makeTransaction(
+            on: previousDay,
+            amountCents: 50_000,
+            tenantId: store.activeTenantId
+        )
+
+        let withoutPreviousSpend = FinancialCalculationEngine.calculateDailyAllowanceSummary(
+            referenceDate: today,
+            profile: store.profile,
+            accounts: store.accounts,
+            transactions: [],
+            fixedCommitments: store.fixedCommitments,
+            categoryBudgets: store.categoryBudgets,
+            savingsGoals: store.savingsGoals
+        )
+        let withPreviousSpend = FinancialCalculationEngine.calculateDailyAllowanceSummary(
+            referenceDate: today,
+            profile: store.profile,
+            accounts: store.accounts,
+            transactions: [previousDayTransaction],
+            fixedCommitments: store.fixedCommitments,
+            categoryBudgets: store.categoryBudgets,
+            savingsGoals: store.savingsGoals
+        )
+
+        #expect(withoutPreviousSpend.todaysStartingAllowanceCents == withoutPreviousSpend.baselineDailyAllowanceCents)
+        #expect(withPreviousSpend.todaysStartingAllowanceCents == withPreviousSpend.baselineDailyAllowanceCents)
+        #expect(withPreviousSpend.todaysStartingAllowanceCents == withoutPreviousSpend.todaysStartingAllowanceCents)
+    }
+
+    @Test("Catch-up settlement uses configured local day boundaries across daylight-saving transitions")
+    func testSettlementAcrossDaylightSavingTransition() throws {
+        let calendar = AustralianDateHelper.calendar(for: timeZoneId)
+        let firstDay = calendar.date(from: DateComponents(year: 2026, month: 10, day: 3, hour: 12))!
+        let afterTransition = calendar.date(from: DateComponents(year: 2026, month: 10, day: 5, hour: 12))!
+        var workspace = DaylightStore(
+            referenceDate: firstDay,
+            startInDemoMode: false,
+            persistToDisk: false
+        ).activeWorkspace
+        workspace.dailyAllowanceRecords = []
+        workspace.unspentBalanceEntries = []
+
+        _ = DailyAllowanceLedgerService.reconcile(
+            workspace: &workspace,
+            referenceDate: firstDay,
+            allowanceForDate: { _ in 500 }
+        )
+        _ = DailyAllowanceLedgerService.reconcile(
+            workspace: &workspace,
+            referenceDate: afterTransition,
+            allowanceForDate: { _ in 500 }
+        )
+
+        let transitionDay = try #require(
+            workspace.dailyAllowanceRecords.first {
+                $0.localDateKey == "2026-10-04" && $0.timeZoneId == timeZoneId
+            }
+        )
+        let transitionStart = calendar.startOfDay(for: transitionDay.date)
+        let transitionEnd = calendar.date(byAdding: .day, value: 1, to: transitionStart)!
+        #expect(transitionEnd.timeIntervalSince(transitionStart) == 23 * 60 * 60)
+        #expect(transitionDay.status == .settled)
+    }
+}

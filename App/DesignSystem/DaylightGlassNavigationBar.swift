@@ -9,13 +9,18 @@ public extension Notification.Name {
 
 private struct DaylightScrollNavigationReporter: ViewModifier {
     func body(content: Content) -> some View {
-        content.onScrollGeometryChange(for: CGFloat.self) { geometry in
-            geometry.contentOffset.y + geometry.contentInsets.top
-        } action: { _, offset in
+        content.onScrollGeometryChange(for: Int.self) { geometry in
+            let offset = geometry.contentOffset.y + geometry.contentInsets.top
+            if offset > 24 {
+                return 2
+            }
+            return offset <= 4 ? 0 : 1
+        } action: { _, scrollState in
+            guard scrollState != 1 else { return }
             NotificationCenter.default.post(
                 name: .daylightScrollPositionChanged,
                 object: nil,
-                userInfo: ["offset": offset]
+                userInfo: ["isCompact": scrollState == 2]
             )
         }
     }
@@ -93,7 +98,7 @@ public struct DaylightGlassNavigationBar: View {
         )
         .padding(.horizontal, isCompact ? 42 : DaylightTheme.Spacing.screenMargin)
         .padding(.bottom, isCompact ? 2 : 6)
-        .frame(height: isCompact ? 52 : 66)
+        .frame(height: 66, alignment: .bottom)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Bottom Navigation Bar")
         .onAppear {

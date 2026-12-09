@@ -33,7 +33,7 @@ public final class SQLitePersistenceDatabase {
         }
     }
 
-    public static let currentSchemaVersion: Int32 = 3
+    public static let currentSchemaVersion: Int32 = 4
     public static let systemCategoryTenantScope = "__SYSTEM__"
     private var db: OpaquePointer?
     public let databasePath: String
@@ -92,7 +92,7 @@ public final class SQLitePersistenceDatabase {
         try executeRawSQL("PRAGMA foreign_keys = ON;")
     }
 
-    // MARK: - Schema Migrations (v1 -> v2 -> v3)
+    // MARK: - Schema Migrations
 
     private func runMigrationsIfNeeded(targetVersion: Int32) throws {
         try executeRawSQL("""
@@ -416,6 +416,41 @@ public final class SQLitePersistenceDatabase {
                 try self.recordMigrationVersion(3)
             }
         }
+
+        if currentVersion < 4 && targetVersion >= 4 {
+            try executeInTransaction {
+                try self.executeRawSQL("""
+                CREATE TABLE IF NOT EXISTS daily_allowance_records (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    tenant_id TEXT NOT NULL,
+                    local_date TEXT NOT NULL,
+                    time_zone_id TEXT NOT NULL,
+                    date_start INTEGER NOT NULL,
+                    payload_json BLOB NOT NULL,
+                    UNIQUE(tenant_id, local_date, time_zone_id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_daily_allowance_tenant_date
+                    ON daily_allowance_records(tenant_id, date_start DESC);
+
+                CREATE TABLE IF NOT EXISTS unspent_balance_entries (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    tenant_id TEXT NOT NULL,
+                    occurred_at INTEGER NOT NULL,
+                    local_date TEXT NOT NULL,
+                    entry_type TEXT NOT NULL,
+                    amount_cents INTEGER NOT NULL,
+                    source_daily_allowance_id TEXT,
+                    payload_json BLOB NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_unspent_entries_tenant_date
+                    ON unspent_balance_entries(tenant_id, occurred_at DESC);
+                CREATE UNIQUE INDEX IF NOT EXISTS idx_unspent_daily_contribution_source
+                    ON unspent_balance_entries(source_daily_allowance_id)
+                    WHERE source_daily_allowance_id IS NOT NULL;
+                """)
+                try self.recordMigrationVersion(4)
+            }
+        }
     }
 
     public func migrateToLatest() throws {
@@ -585,6 +620,9 @@ public final class SQLitePersistenceDatabase {
             ]
             if activeVersion >= 3 {
                 tablesToClear.insert("savings_contributions", at: 6)
+            }
+            if activeVersion >= 4 {
+                tablesToClear.append(contentsOf: ["daily_allowance_records", "unspent_balance_entries"])
             }
             for table in tablesToClear {
                 try self.executeParameterized(
@@ -793,6 +831,52 @@ public final class SQLitePersistenceDatabase {
                     }
                 )
             }
+
+            if activeVersion >= 4 {
+                for record in snapshot.dailyAllowanceRecords {
+                    let blob = try self.encoder.encode(record)
+                    try self.executeParameterized(
+                        sql: """
+                        INSERT INTO daily_allowance_records
+                        (id, tenant_id, local_date, time_zone_id, date_start, payload_json)
+                        VALUES (?, ?, ?, ?, ?, ?);
+                        """,
+                        bind: { stmt in
+                            self.bindText(stmt, index: 1, value: record.id.uuidString)
+                            self.bindText(stmt, index: 2, value: tenantId)
+                            self.bindText(stmt, index: 3, value: record.localDateKey)
+                            self.bindText(stmt, index: 4, value: record.timeZoneId)
+                            sqlite3_bind_int64(stmt, 5, Int64(record.date.timeIntervalSince1970))
+                            self.bindBlob(stmt, index: 6, data: blob)
+                        }
+                    )
+                }
+
+                for entry in snapshot.unspentBalanceEntries {
+                    let blob = try self.encoder.encode(entry)
+                    try self.executeParameterized(
+                        sql: """
+                        INSERT INTO unspent_balance_entries
+                        (id, tenant_id, occurred_at, local_date, entry_type, amount_cents, source_daily_allowance_id, payload_json)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+                        """,
+                        bind: { stmt in
+                            self.bindText(stmt, index: 1, value: entry.id.uuidString)
+                            self.bindText(stmt, index: 2, value: tenantId)
+                            sqlite3_bind_int64(stmt, 3, Int64(entry.date.timeIntervalSince1970))
+                            self.bindText(stmt, index: 4, value: entry.localDateKey)
+                            self.bindText(stmt, index: 5, value: entry.type.rawValue)
+                            sqlite3_bind_int64(stmt, 6, entry.amountCents)
+                            if let sourceId = entry.sourceDailyAllowanceId {
+                                self.bindText(stmt, index: 7, value: sourceId.uuidString)
+                            } else {
+                                sqlite3_bind_null(stmt, 7)
+                            }
+                            self.bindBlob(stmt, index: 8, data: blob)
+                        }
+                    )
+                }
+            }
         }
     }
 
@@ -860,6 +944,19 @@ public final class SQLitePersistenceDatabase {
             sql: "SELECT payload_json FROM audit_events WHERE tenant_id = ? ORDER BY created_at DESC;",
             tenantId: tenantId
         )
+        let schemaVersion = try queryUserVersion()
+        let dailyAllowanceRecords: [DailyAllowanceRecord] = schemaVersion >= 4
+            ? try queryPayloads(
+                sql: "SELECT payload_json FROM daily_allowance_records WHERE tenant_id = ? ORDER BY date_start ASC;",
+                tenantId: tenantId
+            )
+            : []
+        let unspentBalanceEntries: [UnspentBalanceEntry] = schemaVersion >= 4
+            ? try queryPayloads(
+                sql: "SELECT payload_json FROM unspent_balance_entries WHERE tenant_id = ? ORDER BY occurred_at DESC;",
+                tenantId: tenantId
+            )
+            : []
 
         return TenantWorkspaceSnapshot(
             tenantId: tenantId,
@@ -876,7 +973,9 @@ public final class SQLitePersistenceDatabase {
             notifications: notifications,
             importJobs: importJobs,
             auditEvents: auditEvents,
-            processedIdempotencyKeys: importJobs.map(\.idempotencyKey)
+            processedIdempotencyKeys: importJobs.map(\.idempotencyKey),
+            dailyAllowanceRecords: dailyAllowanceRecords,
+            unspentBalanceEntries: unspentBalanceEntries
         )
     }
 
@@ -908,6 +1007,9 @@ public final class SQLitePersistenceDatabase {
                     "user_preferences",
                     "user_profiles"
                 ] + tables
+            }
+            if activeVersion >= 4 {
+                tables = ["daily_allowance_records", "unspent_balance_entries"] + tables
             }
             for table in tables {
                 try self.executeParameterized(

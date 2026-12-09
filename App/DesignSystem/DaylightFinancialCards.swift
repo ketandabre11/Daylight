@@ -2,13 +2,13 @@ import SwiftUI
 
 // MARK: - Reusable Premium Glass Balance Card
 
-/// A hero financial glass card displaying Safe-to-Spend, everyday available balance,
-/// today's spending, and next pay date with an optional privacy toggle.
+/// A hero financial glass card displaying Safe-to-Spend and four supporting financial metrics.
 public struct DaylightBalanceCard: View {
     @Environment(\.colorScheme) private var colorScheme
     public let safeToSpendCents: MoneyCents
     public let availableBalanceCents: MoneyCents
     public let spentTodayCents: MoneyCents
+    public let unspentBalanceCents: MoneyCents
     public let nextPayDate: Date
     public let daysUntilNextPay: Int
     public let isOverDailyAllowance: Bool
@@ -16,22 +16,26 @@ public struct DaylightBalanceCard: View {
     public let timeZoneId: String
     @Binding public var isAmountsHidden: Bool
     public let onInfoTapped: () -> Void
+    public let onUnspentBalanceTapped: () -> Void
 
     public init(
         safeToSpendCents: MoneyCents,
         availableBalanceCents: MoneyCents,
         spentTodayCents: MoneyCents,
+        unspentBalanceCents: MoneyCents,
         nextPayDate: Date,
         daysUntilNextPay: Int,
         isOverDailyAllowance: Bool,
         ringProgress: Double,
         timeZoneId: String,
         isAmountsHidden: Binding<Bool>,
-        onInfoTapped: @escaping () -> Void
+        onInfoTapped: @escaping () -> Void,
+        onUnspentBalanceTapped: @escaping () -> Void
     ) {
         self.safeToSpendCents = safeToSpendCents
         self.availableBalanceCents = availableBalanceCents
         self.spentTodayCents = spentTodayCents
+        self.unspentBalanceCents = unspentBalanceCents
         self.nextPayDate = nextPayDate
         self.daysUntilNextPay = daysUntilNextPay
         self.isOverDailyAllowance = isOverDailyAllowance
@@ -39,6 +43,7 @@ public struct DaylightBalanceCard: View {
         self.timeZoneId = timeZoneId
         self._isAmountsHidden = isAmountsHidden
         self.onInfoTapped = onInfoTapped
+        self.onUnspentBalanceTapped = onUnspentBalanceTapped
     }
 
     private var formattedSafeToSpend: String {
@@ -54,6 +59,11 @@ public struct DaylightBalanceCard: View {
     private var formattedSpentToday: String {
         if isAmountsHidden { return "••••••" }
         return AustralianMoneyFormatter.format(cents: spentTodayCents)
+    }
+
+    private var formattedUnspentBalance: String {
+        if isAmountsHidden { return "••••••" }
+        return AustralianMoneyFormatter.format(cents: unspentBalanceCents)
     }
 
     private var activeHighlightColor: Color {
@@ -166,15 +176,26 @@ public struct DaylightBalanceCard: View {
                     .fill(DaylightTheme.dividerColor)
                     .frame(height: 1)
 
-                // Secondary Metrics Grid
-                HStack(alignment: .top, spacing: 0) {
+                // Secondary metrics stay in a stable two-column layout across iPhone sizes.
+                LazyVGrid(
+                    columns: [
+                        GridItem(.flexible(), alignment: .leading),
+                        GridItem(.flexible(), alignment: .leading)
+                    ],
+                    alignment: .leading,
+                    spacing: 12
+                ) {
                     balanceSubMetric(
                         label: "Available",
                         value: formattedAvailable,
                         icon: "building.columns.fill"
                     )
 
-                    Spacer()
+                    balanceSubMetric(
+                        label: "Next Pay",
+                        value: AustralianDateHelper.formatShortDate(nextPayDate, timeZoneId: timeZoneId),
+                        icon: "calendar"
+                    )
 
                     balanceSubMetric(
                         label: "Spent Today",
@@ -182,13 +203,37 @@ public struct DaylightBalanceCard: View {
                         icon: "arrow.up.right"
                     )
 
-                    Spacer()
-
-                    balanceSubMetric(
-                        label: "Next Pay",
-                        value: AustralianDateHelper.formatShortDate(nextPayDate, timeZoneId: timeZoneId),
-                        icon: "calendar"
-                    )
+                    Button(action: onUnspentBalanceTapped) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 4) {
+                                Image(systemName: "banknote")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(activeHighlightColor)
+                                Text("Unspent Today")
+                                    .font(DaylightTypography.finePrint)
+                                    .foregroundStyle(DaylightTheme.textSecondary)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.85)
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 9, weight: .semibold))
+                                    .foregroundStyle(DaylightTheme.accent)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            Text(formattedUnspentBalance)
+                                .font(DaylightTypography.financialAmount(size: 14, weight: .semibold))
+                                .foregroundStyle(DaylightTheme.textPrimary)
+                                .minimumScaleFactor(0.8)
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(UnspentBalanceMetricButtonStyle())
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Unspent Balance")
+                    .accessibilityValue(formattedUnspentBalance)
+                    .accessibilityHint("Opens daily unspent contributions and history.")
                 }
             }
         }
@@ -221,6 +266,15 @@ public struct DaylightBalanceCard: View {
                     .foregroundStyle(DaylightTheme.textMuted)
             }
         }
+    }
+}
+
+private struct UnspentBalanceMetricButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.98 : 1)
+            .opacity(configuration.isPressed ? 0.78 : 1)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
 

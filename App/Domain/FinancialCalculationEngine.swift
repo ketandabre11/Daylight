@@ -2,7 +2,7 @@ import Foundation
 import CryptoKit
 
 public enum FinancialCalculationEngine {
-    public static let currentCalculationVersion: Int = 3
+    public static let currentCalculationVersion: Int = 4
 
     private static func isIncludedTransaction(_ transaction: TransactionRecord) -> Bool {
         transaction.status == .posted || transaction.status == .refunded
@@ -665,7 +665,8 @@ public enum FinancialCalculationEngine {
         fixedCommitments: [FixedCommitment],
         categoryBudgets: [CategoryBudget],
         savingsGoals: [SavingsGoal] = [],
-        archivedCategories: Set<AustralianCategory> = []
+        archivedCategories: Set<AustralianCategory> = [],
+        dailyAllowanceOverrideCents: MoneyCents? = nil
     ) -> DailyAllowanceSummary {
         let cal = AustralianDateHelper.calendar(for: profile.timeZoneId)
         let halfOpenBounds = currentPeriodHalfOpenBounds(referenceDate: referenceDate, profile: profile)
@@ -825,10 +826,8 @@ public enum FinancialCalculationEngine {
         let totalFlexibleSpentCents = max(0, spentPriorToTodayCents + spentTodayCents + reservedFutureFlexibleCents)
         let remainingFlexibleForPeriodCents = totalFlexibleBudgetCents - totalFlexibleSpentCents
 
-        // Dynamic Safe-to-Spend at the start of today:
-        // Take the flexible budget remaining at the start of today and divide across remaining days (including today).
-        let budgetAtStartOfTodayCents = max(0, totalFlexibleBudgetCents - spentPriorToTodayCents - reservedFutureFlexibleCents)
-        let todaysStartingAllowanceCents = budgetAtStartOfTodayCents / Int64(max(1, bounds.remainingDays))
+        // Keep each day's allowance independent of unspent money from earlier days.
+        let todaysStartingAllowanceCents = dailyAllowanceOverrideCents ?? baselineDailyCents
         let todaysRemainingAllowanceCents = todaysStartingAllowanceCents - spentTodayCents
 
         // Forecast end-of-period flexible spend using rounded run-rate on incurred spend + scheduled future spend (no integer pre-division truncation)
@@ -871,7 +870,7 @@ public enum FinancialCalculationEngine {
         if reservedFutureFlexibleCents > 0 {
             steps.append("5b. Less Scheduled Future Flexible Spend in Period: -\(AustralianMoneyFormatter.format(cents: reservedFutureFlexibleCents))")
         }
-        steps.append("6. Today's Opening Safe Allowance (\(AustralianMoneyFormatter.format(cents: budgetAtStartOfTodayCents)) ÷ \(bounds.remainingDays) days left): \(AustralianMoneyFormatter.format(cents: todaysStartingAllowanceCents))")
+        steps.append("6. Today's Standard Daily Allowance (Total flexible budget ÷ \(bounds.totalDays) days): \(AustralianMoneyFormatter.format(cents: todaysStartingAllowanceCents))")
         steps.append("7. Less Today's Eligible Flexible Spending: -\(AustralianMoneyFormatter.format(cents: spentTodayCents))")
         steps.append("8. Today's Remaining Safe-to-Spend Allowance: \(AustralianMoneyFormatter.format(cents: todaysRemainingAllowanceCents))")
 

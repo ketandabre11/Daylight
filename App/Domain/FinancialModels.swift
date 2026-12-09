@@ -443,7 +443,7 @@ public enum BudgetingMethod: String, Codable, CaseIterable, Identifiable, Sendab
     public var explanation: String {
         switch self {
         case .simpleDailyAllowance:
-            return "Divides your remaining flexible budget equally across the days left in your period."
+            return "Divides your period's flexible budget across all days. Unspent daily allowance is tracked separately."
         case .monthlyFlexible:
             return "Tracks all flexible spending against a single calendar-month pool after bills and savings."
         case .categorySpecific:
@@ -916,7 +916,7 @@ public struct DailyAllowanceSummary: Equatable, Sendable {
     public let totalFlexibleSpentInPeriodCents: MoneyCents
     public let remainingFlexibleBudgetForPeriodCents: MoneyCents
 
-    /// Today's dynamic safe-to-spend target at the start of today (remaining flexible budget / remaining days)
+    /// Today's allowance, frozen for the local calendar day when a daily allowance record exists.
     public let todaysStartingAllowanceCents: MoneyCents
     /// How much the user can still comfortably spend today (can be negative if exceeded today)
     public let todaysRemainingAllowanceCents: MoneyCents
